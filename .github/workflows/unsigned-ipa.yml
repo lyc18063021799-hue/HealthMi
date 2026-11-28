@@ -70,7 +70,7 @@ jobs:
           test -d "$APP"
           EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           test -f "$APP/$EXECUTABLE"
-          xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$APP/Info.plist" | grep -qx iphoneos
           test ! -e "$APP/embedded.mobileprovision"
           test ! -d "$APP/_CodeSignature"
@@ -84,7 +84,7 @@ jobs:
           cp HealthMi/Support/HealthMi.entitlements build/output/HealthMi.entitlements
           cp project.yml build/diagnostics/project.yml
           unzip -t build/output/HealthMi-unsigned.ipa
-          unzip -Z1 build/output/HealthMi-unsigned.ipa | grep -qx 'Payload/HealthMi.app/Info.plist'
+          unzip -Z1 build/output/HealthMi-unsigned.ipa | grep -x 'Payload/HealthMi.app/Info.plist' > /dev/null
           shasum -a 256 build/output/HealthMi-unsigned.ipa > build/output/SHA256SUMS.txt
           {
             echo "Repository: $GITHUB_REPOSITORY"
