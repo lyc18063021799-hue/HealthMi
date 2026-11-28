@@ -1,0 +1,38 @@
+HealthMi：Windows 云端编译与安装
+
+你的 fork：https://github.com/lyc18063021799-hue/HealthMi
+编译流程：https://github.com/lyc18063021799-hue/HealthMi/actions/workflows/unsigned-ipa.yml
+
+重新编译
+1. 打开上述编译流程，点击 Run workflow，选择 main，再点击 Run workflow。
+2. 等待绿色成功标记。打开该次运行，在 Artifacts 下载 HealthMi-unsigned-IPA。
+3. 解压下载的 ZIP，得到 HealthMi-unsigned.ipa、HealthMi.entitlements、SHA256SUMS.txt 和 BUILD-INFO.txt。
+4. 不要把外层 artifact ZIP 拖入 Sideloadly，使用里面的 .ipa。
+
+Windows 安装
+1. 从 https://sideloadly.io/ 获取 Windows 版，并按官网说明准备 Apple 设备驱动、iTunes/iCloud 依赖。
+2. iPhone 需要 iOS 17.0 或更高版本。用 USB 连接、解锁手机并信任电脑。
+3. 打开 Sideloadly，选中 iPhone，把 HealthMi-unsigned.ipa 拖入窗口。
+4. 需要签名时，只在你自己电脑上的 Sideloadly 中输入 Apple 账号信息；不要在聊天中发送密码、验证码、token、证书或私钥。
+5. 按 Sideloadly 提示开始签名和安装；按 iPhone 提示信任开发者或启用开发者模式。
+6. 免费签名通常 7 天有效，需要续签，具体限制以 Apple 和 Sideloadly 的当前规则为准。
+
+HealthKit 限制
+工程 project.yml 与 HealthMi/Support/HealthMi.entitlements 保留 com.apple.developer.healthkit = true。
+关闭签名后，IPA 本身没有有效的签名 entitlement，也没有 provisioning profile；随包附带的 entitlement 文件仅供核对，不会自动授予权限。
+最终有效权限取决于本地重签名所用账号、描述文件和签名工具。免费 Apple 签名可能无法支持 HealthKit。
+即使安装成功、App 可以打开，也不代表能写入 Apple 健康或完成小米同步。没有进行真机同步验证。
+不要通过删除 HealthKit 权限来把安装成功当作同步成功。若签名工具报告 HealthKit 不支持，请保留错误信息并停止重复尝试。
+
+构建说明
+GitHub Actions 使用 macos-15 与 Xcode 16.4，通过 XcodeGen 从 project.yml 重新生成工程。
+构建 Release、iphoneos、generic/platform=iOS；禁用代码签名，不申请或上传签名凭据。
+打包 Payload/HealthMi.app，并核对 arm64、iphoneos、Info.plist、unsigned 状态与 ZIP 完整性。
+IPA artifact 保留 14 天，诊断日志保留 7 天。过期后可重新运行流程。
+失败时下载 HealthMi-build-diagnostics，或在 Actions 页面打开失败步骤。
+
+资料
+上游：https://github.com/ShawnDiego/HealthMi
+Sideloadly 官网：https://sideloadly.io/
+Apple 能力说明：https://developer.apple.com/help/account/reference/supported-capabilities-ios/
+
