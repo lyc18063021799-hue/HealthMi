@@ -1,0 +1,119 @@
+name: Build unsigned iPhone IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unsigned-ipa.yml'
+      - 'project.yml'
+      - 'HealthMi/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare Xcode and XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/diagnostics
+          xcodebuild -version | tee build/diagnostics/toolchain.txt
+          xcrun swift --version | tee -a build/diagnostics/toolchain.txt
+          if ! command -v xcodegen >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version | tee -a build/diagnostics/toolchain.txt
+          xcodegen generate --spec project.yml
+          /usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' HealthMi/Support/HealthMi.entitlements | grep -qx true
+          xcodebuild -list -project HealthMi.xcodeproj | tee build/diagnostics/schemes.txt
+
+      - name: Archive for a physical iPhone without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project HealthMi.xcodeproj \
+            -scheme HealthMi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/HealthMi.xcarchive" \
+            -resultBundlePath "$PWD/build/diagnostics/HealthMi.xcresult" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | tee build/diagnostics/xcodebuild.log
+
+      - name: Package and verify unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$PWD/build/HealthMi.xcarchive/Products/Applications/HealthMi.app"
+          test -d "$APP"
+          EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          test -f "$APP/$EXECUTABLE"
+          xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          /usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$APP/Info.plist" | grep -qx iphoneos
+          test ! -e "$APP/embedded.mobileprovision"
+          test ! -d "$APP/_CodeSignature"
+          if codesign --verify "$APP" 2>/dev/null; then
+            echo 'Expected an unsigned application' >&2
+            exit 1
+          fi
+          mkdir -p build/package/Payload build/output
+          ditto "$APP" build/package/Payload/HealthMi.app
+          (cd build/package && ditto -c -k --keepParent Payload ../output/HealthMi-unsigned.ipa)
+          cp HealthMi/Support/HealthMi.entitlements build/output/HealthMi.entitlements
+          cp project.yml build/diagnostics/project.yml
+          unzip -t build/output/HealthMi-unsigned.ipa
+          unzip -Z1 build/output/HealthMi-unsigned.ipa | grep -qx 'Payload/HealthMi.app/Info.plist'
+          shasum -a 256 build/output/HealthMi-unsigned.ipa > build/output/SHA256SUMS.txt
+          {
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Commit: $GITHUB_SHA"
+            echo "Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo 'Target: physical iPhone, arm64, iOS 17.0 or later'
+            cat build/diagnostics/toolchain.txt
+            echo ''
+            echo 'UNSIGNED: must be re-signed locally before installation.'
+            echo 'HealthKit entitlement is preserved in the source and supplied separately.'
+            echo 'An unsigned IPA has no valid signed HealthKit entitlement or provisioning profile.'
+            echo 'Free Apple signing may not support HealthKit. Installation does not prove health sync works.'
+          } > build/output/BUILD-INFO.txt
+          cat build/output/BUILD-INFO.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HealthMi-unsigned-IPA
+          path: build/output/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HealthMi-build-diagnostics
+          path: build/diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
+
